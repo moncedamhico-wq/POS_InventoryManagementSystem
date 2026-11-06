@@ -1,6 +1,8 @@
 package com.scc.ui;
 
+import com.scc.doa.ActivityLogDao;
 import com.scc.doa.UserDoa;
+import com.scc.model.ActivityLog;
 import com.scc.model.User;
 
 import java.util.List;
@@ -9,11 +11,13 @@ import java.util.Scanner;
 public class AdminMenu {
     private final Scanner scanner;
     private final UserDoa userDoa;
+    private final ActivityLogDao logDao;
     private final User admin;
 
     public AdminMenu(Scanner scanner, UserDoa userDoa, User admin) {
         this.scanner = scanner;
         this.userDoa = userDoa;
+        this.logDao = new ActivityLogDao();
         this.admin = admin;
     }
 
@@ -24,18 +28,16 @@ public class AdminMenu {
             System.out.println("1. View all users");
             System.out.println("2. Approve pending users");
             System.out.println("3. Update user role / status");
-            System.out.println("4. Manage inventory   (coming soon)");
-            System.out.println("5. Sales reports      (coming soon)");
-            System.out.println("6. Logout");
+            System.out.println("4. View System Audit Logs");
+            System.out.println("5. Logout");
             System.out.print("Choose: ");
 
             switch (scanner.nextLine().trim()) {
                 case "1" -> viewAllUsers();
                 case "2" -> approvePendingUsers();
                 case "3" -> updateUser();
-                case "4" -> System.out.println("Manage inventory: not implemented yet.");
-                case "5" -> System.out.println("Sales reports: not implemented yet.");
-                case "6" -> running = false;
+                case "4" -> viewAuditLogsMenu();
+                case "5" -> running = false;
                 default -> System.out.println("Invalid choice.");
             }
         }
@@ -66,27 +68,18 @@ public class AdminMenu {
                     u.getId(), u.getUsername(), u.getFullName(), u.getRoles());
         }
 
-        System.out.print("Enter User ID to approve (or 0 to cancel): ");
-        String input = scanner.nextLine().trim();
-        try {
-            int userId = Integer.parseInt(input);
-            if (userId == 0) return;
+        int userId = readIntInput("Enter User ID to approve (or 0 to cancel): ");
+        if (userId == 0) return;
 
-            boolean success = userDoa.approveUser(userId);
-            if (success) {
-                System.out.println("User successfully approved!");
-            } else {
-                System.out.println("Failed to approve user. Check ID.");
-            }
-        } catch (NumberFormatException e) {
-            System.out.println("Invalid ID format.");
+        boolean success = userDoa.approveUser(admin.getId(), userId);
+        if (success) {
+            System.out.println("User successfully approved!");
+        } else {
+            System.out.println("Failed to approve user. Check ID.");
         }
     }
 
-    // ===== Deliverable 7: UPDATE USER ROLE / STATUS =====
-
     private void updateUser() {
-        // Display all users in a table
         List<User> users = userDoa.getAllUsers();
         if (users.isEmpty()) {
             System.out.println("No users found.");
@@ -96,46 +89,90 @@ public class AdminMenu {
         System.out.println("\n===== SELECT USER TO UPDATE =====");
         viewAllUsers();
 
-        // Pick the user (0 cancels)
         int userId = readIntInput("Enter selected ID to update (or 0 to cancel): ");
-
         if (userId == 0) {
             System.out.println(" -> Operation Cancelled.");
             return;
         }
 
-        // Self-edit restriction
         if (userId == admin.getId()) {
             System.out.println(" -> [WARNING] Modifying current active Admin is restricted");
             return;
         }
 
-        // New role (keeps asking until valid, 0 cancels)
         String newRole = readValidRole();
         if (newRole == null) {
-            System.out.println(" ->Operation Cancelled.");
+            System.out.println(" -> Operation Cancelled.");
             return;
         }
 
-        // New status (keeps asking until valid, 0 cancels)
         String newStatus = readValidStatus();
         if (newStatus == null) {
-            System.out.println(" ->Operation Cancelled.");
+            System.out.println(" -> Operation Cancelled.");
             return;
         }
 
-        // Save (only the role and status change). The DAO prints the result message.
-        userDoa.updateUserAndStatus(userId, newRole, newStatus);
+        userDoa.updateUserAndStatus(admin.getId(), userId, newRole, newStatus);
     }
 
-    // ===== Deliverable 7: INPUT VALIDATION =====
+    private void viewAuditLogsMenu() {
+        boolean inLogMenu = true;
+        while (inLogMenu) {
+            System.out.println("\n===== SYSTEM AUDIT LOGS =====");
+            System.out.println("1. View All System Logs");
+            System.out.println("2. Filter Logs by User ID");
+            System.out.println("3. Clear Historical Logs");
+            System.out.println("4. Back to Admin Menu");
+            System.out.print("Choose option: ");
 
-    // Keeps asking until a whole number is typed (letters never crash the program)
+            switch (scanner.nextLine().trim()) {
+                case "1" -> renderLogTable(logDao.getAllLogs());
+                case "2" -> {
+                    int targetUserId = readIntInput("Enter User ID to filter by: ");
+                    renderLogTable(logDao.getLogsByUserId(targetUserId));
+                }
+                case "3" -> {
+                    System.out.print("Are you sure you want to clear all logs? (Y/N): ");
+                    String confirm = scanner.nextLine().trim();
+                    if ("Y".equalsIgnoreCase(confirm)) {
+                        if (logDao.clearAllLogs()) {
+                            logDao.logAction(admin.getId(), "LOGS_CLEARED", "Admin ID " + admin.getId() + " cleared system activity logs.");
+                            System.out.println("All historical logs cleared successfully.");
+                        }
+                    } else {
+                        System.out.println("Clear operation cancelled.");
+                    }
+                }
+                case "4" -> inLogMenu = false;
+                default -> System.out.println("Invalid choice.");
+            }
+        }
+    }
+
+    private void renderLogTable(List<ActivityLog> logs) {
+        if (logs.isEmpty()) {
+            System.out.println("No log entries found.");
+            return;
+        }
+
+        System.out.println("\n" + "=".repeat(102));
+        System.out.printf("%-5s | %-8s | %-18s | %-38s | %-20s%n", "ID", "User ID", "Action Type", "Description", "Timestamp");
+        System.out.println("-".repeat(102));
+        for (ActivityLog log : logs) {
+            System.out.printf("%-5d | %-8d | %-18s | %-38s | %-20s%n",
+                    log.getId(),
+                    log.getUserId(),
+                    log.getActionType(),
+                    log.getDescription(),
+                    log.getTimestamp() != null ? log.getTimestamp().toString() : "N/A");
+        }
+        System.out.println("=".repeat(102));
+    }
+
     private int readIntInput(String prompt) {
         while (true) {
             System.out.print(prompt);
             String input = scanner.nextLine().trim();
-
             try {
                 return Integer.parseInt(input);
             } catch (NumberFormatException e) {
@@ -144,37 +181,23 @@ public class AdminMenu {
         }
     }
 
-    // Keeps asking until a valid role is chosen (1, 2 or the role name). Returns null if 0 is entered to cancel.
     private String readValidRole() {
         while (true) {
             System.out.print("Enter Role [1] USER [2] ADMIN [0 to cancel]: ");
             String role = scanner.nextLine().trim().toUpperCase();
-
-            if (role.equals("0") || role.equals("CANCEL")) {
-                return null;
-            }
-            if (role.equals("1") || role.equals("USER")) {
-                return "USER";
-            }
-            if (role.equals("2") || role.equals("ADMIN")) {
-                return "ADMIN";
-            }
+            if (role.equals("0") || role.equals("CANCEL")) return null;
+            if (role.equals("1") || role.equals("USER")) return "USER";
+            if (role.equals("2") || role.equals("ADMIN")) return "ADMIN";
             System.out.println("-> [ERROR] Invalid role. Must be 1 (USER) or 2 (ADMIN).");
         }
     }
 
-    // Keeps asking until a valid status is typed. Returns null if 0 is entered to cancel.
     private String readValidStatus() {
         while (true) {
             System.out.print("Enter Status (APPROVED / PENDING) [0 to cancel]: ");
             String status = scanner.nextLine().trim().toUpperCase();
-
-            if (status.equals("0") || status.equals("CANCEL")) {
-                return null;
-            }
-            if (status.equals("APPROVED") || status.equals("PENDING")) {
-                return status;
-            }
+            if (status.equals("0") || status.equals("CANCEL")) return null;
+            if (status.equals("APPROVED") || status.equals("PENDING")) return status;
             System.out.println("-> [ERROR] Invalid status. Must be APPROVED or PENDING.");
         }
     }

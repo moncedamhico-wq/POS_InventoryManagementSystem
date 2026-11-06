@@ -1,5 +1,6 @@
 package com.scc;
 
+import com.scc.doa.ActivityLogDao;
 import com.scc.doa.DatabaseConnection;
 import com.scc.doa.UserDoa;
 import com.scc.model.User;
@@ -11,6 +12,7 @@ import java.util.Scanner;
 public class Main {
     private static final Scanner scanner = new Scanner(System.in);
     private static final UserDoa userDoa = new UserDoa();
+    private static final ActivityLogDao logDao = new ActivityLogDao();
 
     public static void main(String[] args) {
         DatabaseConnection.initialize();
@@ -52,12 +54,16 @@ public class Main {
             return;
         }
 
+        logDao.logAction(user.getId(), "USER_LOGIN", "User " + user.getUsername() + " (ID: " + user.getId() + ") logged in.");
         System.out.println("Welcome, " + user.getFullName() + "!");
+
         if (user.isAdmin()) {
             new AdminMenu(scanner, userDoa, user).show();
         } else {
             new UserMenu(scanner, user).show();
         }
+
+        logDao.logAction(user.getId(), "USER_LOGOUT", "User " + user.getUsername() + " (ID: " + user.getId() + ") logged out.");
     }
 
     private static void register() {
@@ -71,8 +77,6 @@ public class Main {
 
         String roleChoice = scanner.nextLine().trim();
         String roles = roleChoice.equals("2") ? "ADMIN" : "USER";
-
-        // Admins are automatically APPROVED, regular Users start as PENDING
         String status = "ADMIN".equals(roles) ? "APPROVED" : "PENDING";
 
         if (fullName.isEmpty() || username.isEmpty() || password.isEmpty()) {
